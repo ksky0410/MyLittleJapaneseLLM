@@ -50,6 +50,14 @@ https://huggingface.co/datasets/hotchpotch/fineweb-2-edu-japanese/resolve/180ca0
 
 step 5,000のvalidation loss計算は2.768849まで完了し、生成文とmetricsも保存された。しかし、周期checkpoint `step_005000.pt`を書き込む際に`PytorchStreamWriter failed writing file`が発生した。Runpodの20GB overlay diskが過去実験のcheckpointで満杯になっており、step 5,000のpartial fileは116M bytes、SHA-256 `8f169a3cbccb5026093766b9165ae512cc52214161ccdd86c9ac315833b5f1fb`である。summaryは未作成で、学習プロセスは停止した。best checkpointはstep 4,500、SHA-256 `1b7bf1ea31b8b50b17db5d7a667c1f51727de3f0e8e68ae2e94fecba96d94e81`として正常に残っている。
 
+### 2026-09-07：再開処理の中断とPod消失
+
+容量整理後、再開用ディレクトリへbest checkpointをコピーし、`--start-step 4500`で再実行した。再開側ではstep 5,000のvalidation loss 2.768997、step 5,500は2.768434、step 6,000は2.767739、step 6,500は2.767056、step 7,000は2.766685、step 7,500は2.766239、step 8,000は2.765992、step 8,500は2.765720まで確認できた。再開側のperiodic checkpointは容量を考慮してstep 5,000間隔とし、best.ptとmetrics、500 stepごとの生成サンプルを保存していた。
+
+step 8,500の記録直後、SSH接続が拒否されるようになった。`runpodctl pod list --all`と`runpodctl pod get j9c46julmtbcb4`を確認した結果、対象Pod `j9c46julmtbcb4`は一覧から消えており、Runpod APIでも`not_found`となった。したがって、単なるSSHの一時切断ではなくPod自体が終了または削除されたと判断した。再開側のcheckpoint本体をPodから回収する前にPodが消えたため、step 8,500までの再開側重みは失われた。一方、初回側のstep 4,500 bestのメタデータ、metrics、step 0〜4,500の生成サンプル、学習ログはローカルへ回収済みであり、初回側の失敗と再開側の進捗数値はGit管理下に残っている。再開側の重みが回収できなかったことは成功扱いにせず、原因は「Pod消失のため不明」と記録する。
+
+次の実行では、Podのローカルoverlayだけに唯一のcheckpointを置かない。開始前に初期checkpointをPodへ転送した後、学習開始前のSHA-256を確認し、周期checkpointを保存するたびにローカルへ回収する。さらに、checkpoint保存をstep 5,000間隔にする場合でも、step 500ごとのmetadataと生成サンプル、学習ログを先に回収する。再作成したPodでExp119をそのまま再現できない場合は、ローカルに残る同じ50M構造のcheckpointを初期値とする復旧実験を新しい実験番号で分離し、Exp119の結果と混同しない。
+
 失敗した初回出力のmetadata、metrics、生成サンプル、ログはそのまま保存し、partial checkpointの存在と失敗理由を消さない。ローカルへ回収した後、初回出力ディレクトリの周期`.pt`だけを容量整理のために削除し、best.json、各step metadata、metrics、生成文、ログは残す。再開用設定は`configs/issue1-50m-pretrain-fineweb-new-shards56-runpod-10k-retry-from4500.toml`とし、checkpoint intervalを5,000へ広げ、best step4,500から`--start-step 4500`でstep10,000まで続ける。再開設定のSHA-256と実際の空き容量を、開始前に追記する。
 
 ### 成功・失敗の判定
